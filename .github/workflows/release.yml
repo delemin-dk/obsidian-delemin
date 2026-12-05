@@ -1,9 +1,12 @@
-# Builds the plugin and publishes a GitHub release when a version tag (e.g. 1.0.1, no »v«) is pushed –
+# Builds the plugin and publishes a GitHub release tagged with manifest.json's version (e.g. 1.0.1, no »v«) when main gets a
+# version that has no release yet, or when started by hand –
 # the release carries main.js, manifest.json and styles.css as separate files, as Obsidian's catalogue requires.
 name: release
 on:
   push:
-    tags: ["*"]
+    branches: [main]
+    paths: [manifest.json]
+  workflow_dispatch:
 permissions:
   contents: write
 jobs:
@@ -17,12 +20,13 @@ jobs:
           cache: npm
       - run: npm ci --no-audit --no-fund
       - run: npm run build
-      - name: Check the tag matches manifest.json
-        run: test "$(node -p "require('./manifest.json').version")" = "${GITHUB_REF_NAME}"
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" main.js manifest.json styles.css \
-            --title "$GITHUB_REF_NAME" \
-            --notes "delemin for Obsidian $GITHUB_REF_NAME – Danish company data from the official registers in your notes. Requires a delemin account (https://delemin.com)."
+          v=$(node -p "require('./manifest.json').version")
+          test "$(node -p "require('./versions.json')['$v'] ? 'ok' : ''")" = ok || { echo "::error::$v is missing in versions.json"; exit 1; }
+          if gh release view "$v" > /dev/null 2>&1; then echo "release $v exists"; exit 0; fi
+          gh release create "$v" main.js manifest.json styles.css --target "$GITHUB_SHA" \
+            --title "$v" \
+            --notes "delemin for Obsidian $v – Danish company data from the official registers in your notes. Requires a delemin account (https://delemin.com)."

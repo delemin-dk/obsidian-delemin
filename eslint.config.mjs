@@ -1,0 +1,9 @@
+// The same rules as Obsidian's automatic review (eslint-plugin-obsidianmd, recommended): `npm run lint`.
+import { defineConfig, globalIgnores } from "eslint/config";
+import obsidianmd from "eslint-plugin-obsidianmd";
+
+export default defineConfig([
+  globalIgnores(["node_modules", "main.js", "release", "esbuild.config.mjs", "release.mjs"]),
+  ...obsidianmd.configs.recommended,
+  { languageOptions: { parserOptions: { projectService: { allowDefaultProject: ["eslint.config.*"] } } } },
+]);

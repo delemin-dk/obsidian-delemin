@@ -26,7 +26,7 @@ export function mcpResult<T>(body: McpBody<T>): { data: T; credits: number | nul
     try { data = JSON.parse(text) as T; } catch { throw new McpToolError("other", "unreadable answer"); }
   }
   const credits = typeof res._meta?.credits === "number" ? res._meta.credits : null;
-  return { data: data as T, credits };
+  return { data, credits };
 }
 
 /** A Streamable-HTTP answer sent as an event stream: the JSON-RPC message is the last `data:` line. */

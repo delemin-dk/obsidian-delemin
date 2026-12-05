@@ -21,7 +21,7 @@ export type Company = {
   municipality?: string | null; industry_code?: string | number | null; industry_text?: string | null; founded_on?: string | null;
   is_listed?: boolean; statements?: Statement[];
 };
-export type Role = { name: string; kind: "person" | "company" | "other" | string; id?: string; role: string; title?: string | null; ownership_low?: number | null; ownership_high?: number | null };
+export type Role = { name: string; /** "person", "company" or "other" (other values may come later). */ kind: string; id?: string; role: string; title?: string | null; ownership_low?: number | null; ownership_high?: number | null };
 export type People = { current?: Role[] };
 /** get_credit_score – only these fields are read. */
 export type Strength = { status?: string; grade?: string | null; strength_score?: number | null; basis_period_end?: string | null };
@@ -36,7 +36,7 @@ export const KEYS: Record<Lang, Record<"cvr" | "name" | "form" | "status" | "ind
 export const OWNED_KEYS: ReadonlySet<string> = new Set([...Object.values(KEYS.da), ...Object.values(KEYS.en)].filter(k => k !== "cvr"));
 
 export const validCvr = (v: unknown): string | null => {
-  const s = String(v ?? "").replace(/\s+/g, "").replace(/^DK/i, "");
+  const s = (typeof v === "string" ? v : typeof v === "number" ? String(v) : "").replace(/\s+/g, "").replace(/^DK/i, "");
   return /^[1-9]\d{7}$/.test(s) ? s : null;
 };
 export const companyUrl = (cvr: string, lang: Lang) => `${SITE}${lang === "en" ? "/en" : ""}/selskab/${cvr}`;
@@ -59,7 +59,7 @@ export const dateLabel = (lang: Lang, iso: string) => {
 /** CVR's six-digit industry code from whatever shape an answer carries it in: "701010", 701010, "70.10.10", "70101" (a lost
  *  leading zero is not possible for six digits, but a five-digit DB07 code is padded) – null when it is not a code. */
 export function industryCode(v: unknown): string {
-  const d = String(v ?? "").replace(/[^0-9]/g, "");
+  const d = (typeof v === "string" ? v : typeof v === "number" ? String(v) : "").replace(/[^0-9]/g, "");
   return d.length === 6 ? d : d.length === 5 ? `0${d}` : d.length === 4 ? `${d}00` : d;
 }
 
@@ -225,7 +225,7 @@ export function mergeProperties(fm: Record<string, unknown>, fresh: Record<strin
   for (const key of Object.keys(fm)) if (OWNED_KEYS.has(key) && !(key in fresh)) delete fm[key];
   for (const [key, val] of Object.entries(fresh)) {
     if (key === "tags") {
-      const cur = Array.isArray(fm["tags"]) ? (fm["tags"] as unknown[]).map(String) : typeof fm["tags"] === "string" ? [fm["tags"] as string] : [];
+      const cur = Array.isArray(fm["tags"]) ? (fm["tags"] as unknown[]).map(String) : typeof fm["tags"] === "string" ? [fm["tags"]] : [];
       fm["tags"] = cur.includes("delemin/selskab") ? cur : [...cur, "delemin/selskab"];
     } else fm[key] = val;
   }

@@ -54,8 +54,11 @@ type Server = { port: number; code: Promise<{ code: string; state: string }>; cl
 
 /** A one-shot listener on 127.0.0.1 – it answers /callback once with a short page and closes. */
 function listen(lang: "da" | "en"): Promise<Server> {
-  // eslint-disable-next-line @typescript-eslint/no-require-imports -- Node's http, desktop only (checked by oauthAvailable)
-  const http = require("http") as typeof import("http");
+  // Node's http exists only in the desktop app; phones and tablets never reach this (oauthAvailable), and the module is loaded
+  // only here, at sign-in.
+  if (!Platform.isDesktopApp) return Promise.reject(new Error("desktop only"));
+  const http = Platform.isDesktopApp ? (require("http") as typeof import("http")) : null;
+  if (!http) return Promise.reject(new Error("desktop only"));
   return new Promise((resolve, reject) => {
     let done: (v: { code: string; state: string }) => void, fail: (e: Error) => void;
     const code = new Promise<{ code: string; state: string }>((a, b) => { done = a; fail = b; });

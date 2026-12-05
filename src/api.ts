@@ -19,13 +19,15 @@ export class ApiError extends Error {
   constructor(public code: "auth" | "credits" | "rate" | "not_found" | "plan" | "network" | "other", message: string) { super(message); }
 }
 
-const VERSION = "1.0.1";
+const VERSION = "1.0.3";
+/** A string or a number as text; anything else as "". */
+const text = (v: unknown) => (typeof v === "string" ? v : typeof v === "number" ? String(v) : "");
 const UA = `delemin-obsidian/${VERSION}`;
 
 function restPath(op: Operation, args: Record<string, unknown>): string {
-  const cvr = encodeURIComponent(String(args["cvr"] ?? ""));
+  const cvr = encodeURIComponent(text(args["cvr"]));
   switch (op) {
-    case "search_companies": return `/companies?q=${encodeURIComponent(String(args["query"] ?? ""))}&limit=${Number(args["limit"] ?? 10)}${args["mode"] ? `&mode=${encodeURIComponent(String(args["mode"]))}` : ""}`;
+    case "search_companies": return `/companies?q=${encodeURIComponent(text(args["query"]))}&limit=${Number(args["limit"] ?? 10)}${args["mode"] ? `&mode=${encodeURIComponent(text(args["mode"]))}` : ""}`;
     case "get_company": return `/companies/${cvr}`;
     case "get_company_people": return `/companies/${cvr}/people`;
     case "get_credit_score": return `/companies/${cvr}/credit`;

@@ -11,6 +11,11 @@ import { detectLang, tr, type Lang, type TextKey } from "./i18n";
 import { oauthAvailable, refresh, revoke, signIn, type Tokens } from "./oauth";
 import { BLOCK_START, block, cardFigures, insertBlock, unitLabel, companyUrl, dateLabel, mergeProperties, newNote, noteName, parseCardSource, properties, replaceBlock, statusLabel, validCvr, type Company, type People, type SearchHit, type Strength } from "./note";
 
+const pad = (n: number) => String(n).padStart(2, "0");
+/** The reader's local date (YYYY-MM-DD) and time (HH:mm). */
+const localDate = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const localTime = (d: Date) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+
 type Settings = {
   apiKey: string; oauth: Tokens | null; clientId: string | null;
   people: boolean; strength: boolean; years: number; folder: string; lang: "auto" | Lang; cacheMinutes: number;
@@ -97,40 +102,42 @@ export default class DeleminPlugin extends Plugin {
   }
 
   insert(editor: Editor) {
-    this.pick(async (hit) => {
-      const notice = new Notice(this.t("fetching", { name: hit.name }), 0);
-      try {
-        const f = await this.fetchCompany(hit.cvr);
-        const input = { lang: this.lang(), company: f.company, people: f.people, strength: f.strength, years: this.settings.years, today: moment().format("YYYY-MM-DD") };
-        const folder = this.settings.folder.trim();
-        if (folder) {
-          const path = normalizePath(`${folder}/${noteName(f.company.name)}.md`);
-          if (!this.app.vault.getAbstractFileByPath(folder)) await this.app.vault.createFolder(folder).catch(() => undefined);
-          const existing = this.app.vault.getAbstractFileByPath(path);
-          if (existing instanceof TFile) await this.apply(existing, f);
-          else await this.app.vault.create(path, newNote(input));
-          editor.replaceSelection(`[[${noteName(f.company.name)}${noteName(f.company.name) === f.company.name ? "" : `|${f.company.name}`}]]`);
-        } else {
-          const file = this.app.workspace.getActiveFile();
-          if (!file) throw new Error(this.t("noFile"));
-          const text = editor.getValue();
-          // One write to the file (no editor edit racing the frontmatter write): the block at the cursor – or at the end when the
-          // cursor is in the properties or on the title – then the properties, unless the note already belongs to another company.
-          const next = text.trim() ? insertBlock(text, block(input), editor.posToOffset(editor.getCursor())) : newNote(input);
-          await this.app.vault.modify(file, next);
-          const own = this.noteCvr(file);
-          if (text.trim() && (!own || own === f.company.cvr)) await this.app.fileManager.processFrontMatter(file, fm => mergeProperties(fm, properties(input)));
-          if (!(await this.app.vault.read(file)).includes(BLOCK_START)) throw new Error(this.t("errBlock"));
-        }
-        notice.hide();
-        new Notice(f.credits > 0 ? this.t("inserted", { name: f.company.name, credits: f.credits + CREDITS.search }) : this.t("freeCalls", { name: f.company.name, calls: f.calls + 1 }), 6000);
-      } catch (e) { notice.hide(); this.fail(e, hit.cvr); }
-    });
+    this.pick(hit => void this.insertHit(editor, hit));
+  }
+
+  private async insertHit(editor: Editor, hit: SearchHit) {
+    const notice = new Notice(this.t("fetching", { name: hit.name }), 0);
+    try {
+      const f = await this.fetchCompany(hit.cvr);
+      const input = { lang: this.lang(), company: f.company, people: f.people, strength: f.strength, years: this.settings.years, today: localDate(new Date()) };
+      const folder = this.settings.folder.trim();
+      if (folder) {
+        const path = normalizePath(`${folder}/${noteName(f.company.name)}.md`);
+        if (!this.app.vault.getAbstractFileByPath(folder)) await this.app.vault.createFolder(folder).catch(() => undefined);
+        const existing = this.app.vault.getAbstractFileByPath(path);
+        if (existing instanceof TFile) await this.apply(existing, f);
+        else await this.app.vault.create(path, newNote(input));
+        editor.replaceSelection(`[[${noteName(f.company.name)}${noteName(f.company.name) === f.company.name ? "" : `|${f.company.name}`}]]`);
+      } else {
+        const file = this.app.workspace.getActiveFile();
+        if (!file) throw new Error(this.t("noFile"));
+        const text = editor.getValue();
+        // One write to the file (no editor edit racing the frontmatter write): the block at the cursor – or at the end when the
+        // cursor is in the properties or on the title – then the properties, unless the note already belongs to another company.
+        const next = text.trim() ? insertBlock(text, block(input), editor.posToOffset(editor.getCursor())) : newNote(input);
+        await this.app.vault.modify(file, next);
+        const own = this.noteCvr(file);
+        if (text.trim() && (!own || own === f.company.cvr)) await this.app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => mergeProperties(fm, properties(input)));
+        if (!(await this.app.vault.read(file)).includes(BLOCK_START)) throw new Error(this.t("errBlock"));
+      }
+      notice.hide();
+      new Notice(f.credits > 0 ? this.t("inserted", { name: f.company.name, credits: f.credits + CREDITS.search }) : this.t("freeCalls", { name: f.company.name, calls: f.calls + 1 }), 6000);
+    } catch (e) { notice.hide(); this.fail(e, hit.cvr); }
   }
 
   async apply(file: TFile, f: Fetched) {
-    const input = { lang: this.lang(), company: f.company, people: f.people, strength: f.strength, years: this.settings.years, today: moment().format("YYYY-MM-DD") };
-    await this.app.fileManager.processFrontMatter(file, fm => mergeProperties(fm, properties(input)));
+    const input = { lang: this.lang(), company: f.company, people: f.people, strength: f.strength, years: this.settings.years, today: localDate(new Date()) };
+    await this.app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => mergeProperties(fm, properties(input)));
     await this.app.vault.process(file, text => replaceBlock(text, block(input)));
   }
 
@@ -184,7 +191,7 @@ export default class DeleminPlugin extends Plugin {
       box.createDiv({ cls: "delemin-card-note", text: `${unitLabel(lang, (latest?.currency || "DKK").toUpperCase())} · ${tr(lang, "noteYear").toLowerCase()} ${year ?? ""}` });
     } else box.createDiv({ cls: "delemin-card-note", text: tr(lang, "noteNoFigures") });
     const foot = box.createDiv({ cls: "delemin-card-foot" });
-    foot.createSpan({ text: this.t("cardFetched", { time: moment(hit.at).format("HH:mm") }) + ` · ${tr(lang, "noteSource", { name: c.name, cvr, date: dateLabel(lang, moment(hit.at).format("YYYY-MM-DD")) }).split(".")[0]}` });
+    foot.createSpan({ text: this.t("cardFetched", { time: localTime(new Date(hit.at)) }) + ` · ${tr(lang, "noteSource", { name: c.name, cvr, date: dateLabel(lang, localDate(new Date(hit.at))) }).split(".")[0]}` });
     const btn = foot.createEl("button", { cls: "delemin-card-refresh", text: this.t("cardRefresh") });
     btn.addEventListener("click", () => void this.card(src, el, true));
   }
@@ -209,7 +216,7 @@ class CompanySearch extends SuggestModal<SearchHit> {
     if (cvr) return [{ cvr, name: `CVR ${cvr}` }];
     return new Promise(resolve => {
       if (this.timer) window.clearTimeout(this.timer);
-      this.timer = window.setTimeout(async () => {
+      this.timer = window.setTimeout(() => void (async () => {
         this.emptyStateText = this.plugin.t("searching");
         try {
           const r = await this.plugin.api<{ results?: SearchHit[] }>("search_companies", { query: q, limit: 15, mode: "name" });
@@ -217,7 +224,7 @@ class CompanySearch extends SuggestModal<SearchHit> {
           this.emptyStateText = this.plugin.t("noResults");
           resolve(this.hits);
         } catch (e) { this.plugin.fail(e); resolve([]); }
-      }, 650);
+      })(), 650);
     });
   }
   renderSuggestion(h: SearchHit, el: HTMLElement) {

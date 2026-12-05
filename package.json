@@ -1,20 +1,23 @@
 {
   "name": "delemin-obsidian",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "private": true,
   "description": "delemin for Obsidian – Danish company data from deleminAPI in your notes",
   "license": "MIT",
   "scripts": {
     "build": "tsc --noEmit -p . && node esbuild.config.mjs production",
     "dev": "node esbuild.config.mjs",
-    "zip": "node release.mjs"
+    "zip": "node release.mjs",
+    "lint": "eslint ."
   },
   "devDependencies": {
     "@types/node": "20.14.10",
-    "builtin-modules": "3.3.0",
     "esbuild": "0.21.5",
+    "eslint": "^9.39.5",
+    "eslint-plugin-obsidianmd": "^0.6.0",
     "obsidian": "1.7.2",
     "tslib": "2.6.3",
-    "typescript": "5.5.4"
+    "typescript": "5.5.4",
+    "typescript-eslint": "^8.74.0"
   }
 }

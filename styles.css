@@ -1,0 +1,26 @@
+/* delemin for Obsidian – the company card (```delemin```). Uses Obsidian's own variables, so it follows every theme,
+   light and dark. Warm, quiet transitions only. */
+.delemin-card {
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m, 8px);
+  padding: var(--size-4-3, 12px) var(--size-4-4, 16px);
+  background: var(--background-primary-alt);
+  transition: border-color 220ms ease, box-shadow 220ms ease;
+}
+.delemin-card:hover { border-color: var(--background-modifier-border-hover); box-shadow: var(--shadow-s); }
+.delemin-card-head { display: flex; align-items: center; justify-content: space-between; gap: var(--size-4-2, 8px); }
+.delemin-card-name { font-weight: var(--font-semibold, 600); font-size: var(--font-ui-medium); text-decoration: none; }
+.delemin-card-grade {
+  min-width: 1.75em; text-align: center; border-radius: var(--radius-s, 4px); padding: 0 6px;
+  font-weight: var(--font-semibold, 600); font-size: var(--font-ui-small); border: 1px solid currentColor;
+}
+.delemin-grade-a { color: var(--color-green); }
+.delemin-grade-b { color: var(--color-yellow); }
+.delemin-grade-c { color: var(--color-red); }
+.delemin-card-sub, .delemin-card-note, .delemin-card-foot, .delemin-muted { color: var(--text-muted); font-size: var(--font-ui-smaller); }
+.delemin-card-sub { margin-top: 2px; }
+.delemin-card-figures { display: grid; grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr)); gap: var(--size-4-2, 8px); margin: var(--size-4-3, 12px) 0 var(--size-4-1, 4px); }
+.delemin-card-label { color: var(--text-muted); font-size: var(--font-ui-smaller); }
+.delemin-card-value { font-variant-numeric: tabular-nums; font-size: var(--font-ui-medium); }
+.delemin-card-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--size-4-2, 8px); margin-top: var(--size-4-2, 8px); flex-wrap: wrap; }
+.delemin-card-refresh { font-size: var(--font-ui-smaller); }

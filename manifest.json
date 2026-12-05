@@ -1,0 +1,10 @@
+{
+  "id": "delemin",
+  "name": "delemin",
+  "version": "1.0.1",
+  "minAppVersion": "1.5.0",
+  "description": "Danish company data from the official registers in your notes: key figures, financial strength, owners and management by company name or CVR number.",
+  "author": "delemin",
+  "authorUrl": "https://delemin.com",
+  "isDesktopOnly": false
+}

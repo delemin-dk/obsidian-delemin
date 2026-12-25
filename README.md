@@ -35,15 +35,23 @@ choose the language in the settings.
 You need a delemin account. Connect it in the settings in one of two ways:
 
 - **Sign in with delemin** (desktop): opens delemin in your browser, you approve once, and the plugin gets an access token
-  (OAuth 2.1 with PKCE, through deleminMCP's sign-in). No key is stored in plain text; you can revoke the access under
-  API keys → Connected apps on delemin. Signing out in the plugin revokes it too.
-- **API key**: paste a deleminAPI key (`dlm_…`) from Account → API keys. It is stored in the plugin's `data.json` inside your
-  vault – do not share or sync that file publicly. On phones and tablets this is the only way.
+  (OAuth 2.1 with PKCE, through deleminMCP's sign-in). You can revoke the access under API keys → Connected apps on delemin.
+  Signing out in the plugin revokes it too.
+- **API key**: paste a deleminAPI key (`dlm_…`) from Account → API keys. On phones and tablets this is the only way.
+
+Neither the sign-in nor the key is stored in your vault: from version 1.0.4 both are kept in Obsidian's own storage on that device,
+so they do not follow the vault into git, a shared folder or a backup. You connect once per vault and device. Sign out, or clear the
+key, before you remove the plugin.
+
+**Coming from an older version?** Versions before 1.0.4 kept both in plain text in the plugin's `data.json` in your vault. Version
+1.0.4 takes them out of that file the first time it starts and renews the sign-in, so an old copy of the file no longer works. An API
+key cannot be renewed that way: make a new one under Account → API keys and delete the old one.
 
 A free key gives a monthly quota of calls (each look-up is one call) and pays no credits. On Pro and Team the look-ups draw
 credits: 2 credits a company look-up and 5 a search. »Insert company« with every option on costs 11 credits (one search and
-three look-ups: the company, management and owners, financial strength), »Refresh company« 6. The settings show the price with
-your choices. Financial strength requires Pro or Team; on a free key the note is written without it.
+three look-ups: the company, management and owners, financial strength) – 6 when you type the CVR number, because nothing is
+searched –, »Refresh company« 6. The settings show the price with your choices. The same company on several cards in a note is
+looked up once. Financial strength requires Pro or Team; on a free key the note is written without it.
 
 ## Network use and privacy
 

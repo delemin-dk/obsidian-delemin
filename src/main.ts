@@ -8,8 +8,8 @@
 import { App, Editor, normalizePath, Notice, Plugin, PluginSettingTab, Setting, SuggestModal, TFile, moment } from "obsidian";
 import { ApiError, call, CREDITS, type Auth, type Operation } from "./api";
 import { detectLang, tr, type Lang, type TextKey } from "./i18n";
-import { oauthAvailable, refresh, revoke, signIn, type Tokens } from "./oauth";
-import { BLOCK_START, block, cardFigures, insertBlock, unitLabel, companyUrl, dateLabel, mergeProperties, newNote, noteName, parseCardSource, properties, replaceBlock, statusLabel, validCvr, type Company, type People, type SearchHit, type Strength } from "./note";
+import { oauthAvailable, refresh, revoke, SignInEnded, signIn, type Tokens } from "./oauth";
+import { BLOCK_START, block, cardFigures, insertBlock, unitLabel, companyUrl, dateLabel, mergeProperties, newNote, noteName, parseCardSource, properties, replaceBlock, statusLabel, usageLine, validCvr, wikilink, type Company, type People, type SearchHit, type Strength, type Usage } from "./note";
 
 const pad = (n: number) => String(n).padStart(2, "0");
 /** The reader's local date (YYYY-MM-DD) and time (HH:mm). */
@@ -22,17 +22,33 @@ type Settings = {
 };
 const DEFAULTS: Settings = { apiKey: "", oauth: null, clientId: null, people: true, strength: true, years: 3, folder: "", lang: "auto", cacheMinutes: 60 };
 
+// The sign-in and the API key are kept in Obsidian's own storage on this computer, per vault – never in data.json, which is a file
+// in the vault and goes wherever the vault goes (git, a shared folder, a backup). data.json holds only the choices.
+const LOCAL = "delemin-auth";
+type Access = Pick<Settings, "apiKey" | "oauth" | "clientId">;
+const ACCESS_KEYS = ["apiKey", "oauth", "clientId"] as const;
+// Public in Obsidian's API from 1.8.7 (minAppVersion); the type file this folder builds with (1.7.2) does not list the two yet.
+declare module "obsidian" {
+  interface App { loadLocalStorage(key: string): unknown; saveLocalStorage(key: string, data: unknown): void }
+}
+
+type Card = { at: number; company: Company; strength: Strength | null };
 type Fetched = { company: Company; people: People | null; strength: Strength | null; credits: number; calls: number };
 
 export default class DeleminPlugin extends Plugin {
   settings: Settings = { ...DEFAULTS };
-  private cards = new Map<string, { at: number; company: Company; strength: Strength | null }>();
+  private cards = new Map<string, Card>();
+  private loading = new Map<string, Promise<Card>>();
+  private renewing: Promise<string> | null = null;
 
   lang(): Lang { return this.settings.lang === "auto" ? detectLang(moment.locale()) : this.settings.lang; }
   t(key: TextKey, vars?: Record<string, string | number>) { return tr(this.lang(), key, vars); }
 
   override async onload() {
-    this.settings = { ...DEFAULTS, ...((await this.loadData()) as Partial<Settings> | null) };
+    const file = (await this.loadData()) as Partial<Settings> | null;
+    const local = this.app.loadLocalStorage(LOCAL) as Access | null;
+    this.settings = { ...DEFAULTS, ...file, ...local };
+    if (file && ACCESS_KEYS.some(k => k in file)) await this.moveAccess(!local);
     this.addSettingTab(new DeleminSettings(this.app, this));
     this.addCommand({ id: "insert-company", name: this.t("cmdInsert"), editorCallback: (editor) => this.insert(editor) });
     this.addCommand({ id: "insert-card", name: this.t("cmdCard"), editorCallback: (editor) => this.pick(hit => editor.replaceSelection(`\`\`\`delemin\ncvr=${hit.cvr}\n\`\`\`\n`)) });
@@ -47,15 +63,45 @@ export default class DeleminPlugin extends Plugin {
     this.registerMarkdownCodeBlockProcessor("delemin", (src, el) => this.card(src, el));
   }
 
-  async save() { await this.saveData(this.settings); }
+  async save() {
+    const { apiKey, oauth, clientId, ...choices } = this.settings;
+    this.app.saveLocalStorage(LOCAL, { apiKey, oauth, clientId } satisfies Access);
+    await this.saveData(choices);
+  }
+
+  /** Version 1.0.3 and older kept the sign-in in data.json. It is taken out of the file, and the pair is renewed once: a copy of the
+   *  old file (git, a backup) then holds nothing that works. Without a connection the renewal waits for the next look-up. */
+  private async moveAccess(taken: boolean) {
+    if (taken && this.settings.oauth) this.settings.oauth = { ...this.settings.oauth, expires: 0 };
+    await this.save();
+    if (taken && this.settings.oauth && this.settings.clientId) this.renew().catch(() => undefined);
+  }
+
+  /** One renewal at a time, shared by everybody who waits: a refresh token works once, and a note may hold several cards. Only
+   *  delemin's own no ends the sign-in – without a connection, or while delemin is down, it is kept. */
+  private renew(): Promise<string> {
+    return this.renewing ??= (async () => {
+      const was = this.settings.oauth!;
+      try {
+        const next = await refresh(this.settings.clientId!, was);
+        // signed out while the answer was on its way: stay signed out
+        if (this.settings.oauth !== was) throw new SignInEnded("signed out");
+        this.settings.oauth = next;
+        await this.save();
+        return next.access;
+      } catch (e) {
+        if (!(e instanceof SignInEnded)) throw new ApiError("network", "refresh");
+        if (this.settings.oauth === was) { this.settings.oauth = null; await this.save(); }
+        throw new ApiError("auth", "refresh");
+      }
+    })().finally(() => { this.renewing = null; });
+  }
 
   auth(): Auth | null {
     if (this.settings.oauth && this.settings.clientId) {
       return { kind: "oauth", token: async () => {
         const t = this.settings.oauth!;
-        if (Date.now() < t.expires) return t.access;
-        try { this.settings.oauth = await refresh(this.settings.clientId!, t); await this.save(); return this.settings.oauth.access; }
-        catch { this.settings.oauth = null; await this.save(); throw new ApiError("auth", "refresh"); }
+        return Date.now() < t.expires ? t.access : this.renew();
       } };
     }
     const key = this.settings.apiKey.trim();
@@ -68,12 +114,15 @@ export default class DeleminPlugin extends Plugin {
     return call<T>(a, op, args);
   }
 
-  fail(e: unknown, cvr?: string) {
+  /** What went wrong, in the reader's language – the same words in a notice and on a card. */
+  errorText(e: unknown, cvr?: string): string {
     const code = e instanceof ApiError ? e.code : "other";
-    const key: TextKey = code === "auth" ? (this.auth() ? "errAuth" : "noAuth") : code === "credits" ? "errCredits" : code === "rate" ? "errRate"
-      : code === "not_found" ? "errNotFound" : code === "plan" ? "errPlan" : "errNetwork";
-    new Notice(code === "other" && e instanceof Error ? `delemin: ${e.message}` : this.t(key, { cvr: cvr ?? "" }), 8000);
+    if (code === "other" && e instanceof Error) return `delemin: ${e.message}`;
+    const key: TextKey = code === "auth" ? (e instanceof ApiError && e.message === "none" ? "noAuth" : "errAuth") : code === "credits" ? "errCredits" : code === "rate" ? "errRate"
+      : code === "not_found" ? "errNotFound" : code === "plan" ? "errPlan" : code === "server" ? "errServer" : "errNetwork";
+    return this.t(key, { cvr: cvr ?? "" });
   }
+  fail(e: unknown, cvr?: string) { new Notice(this.errorText(e, cvr), 8000); }
 
   noteCvr(file: TFile | null): string | null {
     if (!file) return null;
@@ -86,7 +135,11 @@ export default class DeleminPlugin extends Plugin {
     let credits = c.credits, calls = 1, people: People | null = null, strength: Strength | null = null;
     if (this.settings.people) { const p = await this.api<People>("get_company_people", { cvr }); people = p.data; credits += p.credits; calls++; }
     if (this.settings.strength) {
-      try { const s = await this.api<Strength>("get_credit_score", { cvr }); strength = s.data; credits += s.credits; calls++; }
+      try {
+        const s = await this.api<Strength>("get_credit_score", { cvr });
+        credits += s.credits; calls++;
+        if (s.data.locked) new Notice(this.t("errPlan"), 8000); else strength = s.data;
+      }
       catch (e) {
         // a free key cannot read financial strength: the note is written without it, and the reader is told so – never silently
         if (!(e instanceof ApiError && (e.code === "plan" || e.code === "other"))) throw e;
@@ -112,12 +165,16 @@ export default class DeleminPlugin extends Plugin {
       const input = { lang: this.lang(), company: f.company, people: f.people, strength: f.strength, years: this.settings.years, today: localDate(new Date()) };
       const folder = this.settings.folder.trim();
       if (folder) {
-        const path = normalizePath(`${folder}/${noteName(f.company.name)}.md`);
+        // two companies can have the same name: the second one's note carries its CVR number – never the first one's note
+        let title = noteName(f.company.name);
+        const at = () => this.app.vault.getAbstractFileByPath(normalizePath(`${folder}/${title}.md`));
+        let existing = at();
+        const owner = existing instanceof TFile ? this.noteCvr(existing) : null;
+        if (owner && owner !== f.company.cvr) { title = `${title} (${f.company.cvr})`; existing = at(); }
         if (!this.app.vault.getAbstractFileByPath(folder)) await this.app.vault.createFolder(folder).catch(() => undefined);
-        const existing = this.app.vault.getAbstractFileByPath(path);
         if (existing instanceof TFile) await this.apply(existing, f);
-        else await this.app.vault.create(path, newNote(input));
-        editor.replaceSelection(`[[${noteName(f.company.name)}${noteName(f.company.name) === f.company.name ? "" : `|${f.company.name}`}]]`);
+        else await this.app.vault.create(normalizePath(`${folder}/${title}.md`), newNote(input));
+        editor.replaceSelection(wikilink(f.company.name, title));
       } else {
         const file = this.app.workspace.getActiveFile();
         if (!file) throw new Error(this.t("noFile"));
@@ -131,7 +188,8 @@ export default class DeleminPlugin extends Plugin {
         if (!(await this.app.vault.read(file)).includes(BLOCK_START)) throw new Error(this.t("errBlock"));
       }
       notice.hide();
-      new Notice(f.credits > 0 ? this.t("inserted", { name: f.company.name, credits: f.credits + CREDITS.search }) : this.t("freeCalls", { name: f.company.name, calls: f.calls + 1 }), 6000);
+      const credits = f.credits + (hit.direct ? 0 : CREDITS.search), calls = f.calls + (hit.direct ? 0 : 1);
+      new Notice(f.credits > 0 ? this.t("inserted", { name: f.company.name, credits }) : this.t("freeCalls", { name: f.company.name, calls }), 6000);
     } catch (e) { notice.hide(); this.fail(e, hit.cvr); }
   }
 
@@ -152,6 +210,24 @@ export default class DeleminPlugin extends Plugin {
     } catch (e) { this.fail(e, cvr); }
   }
 
+  /** A card's figures. One look-up per company at a time: a note that shows the same company twice asks for both at the same moment,
+   *  and they share one answer – and one price. */
+  private lookUp(cvr: string): Promise<Card> {
+    let running = this.loading.get(cvr);
+    if (!running) {
+      running = (async () => {
+        const c = await this.api<Company>("get_company", { cvr });
+        let strength: Strength | null = null;
+        if (this.settings.strength) { try { strength = (await this.api<Strength>("get_credit_score", { cvr })).data; } catch { strength = null; } }
+        const hit = { at: Date.now(), company: c.data, strength };
+        this.cards.set(cvr, hit);
+        return hit;
+      })().finally(() => { this.loading.delete(cvr); });
+      this.loading.set(cvr, running);
+    }
+    return running;
+  }
+
   async card(src: string, el: HTMLElement, force = false) {
     const lang = this.lang();
     el.empty();
@@ -163,15 +239,10 @@ export default class DeleminPlugin extends Plugin {
       if (!this.auth()) { box.createDiv({ cls: "delemin-card-note", text: this.t("noAuth") }); return; }
       box.createDiv({ cls: "delemin-card-note", text: this.t("cardLoading") });
       try {
-        const c = await this.api<Company>("get_company", { cvr });
-        let strength: Strength | null = null;
-        if (this.settings.strength) { try { strength = (await this.api<Strength>("get_credit_score", { cvr })).data; } catch { strength = null; } }
-        hit = { at: Date.now(), company: c.data, strength };
-        this.cards.set(cvr, hit);
+        hit = await this.lookUp(cvr);
       } catch (e) {
         box.empty();
-        const code = e instanceof ApiError ? e.code : "other";
-        box.createDiv({ cls: "delemin-card-note", text: this.t(code === "auth" ? "errAuth" : code === "credits" ? "errCredits" : code === "not_found" ? "errNotFound" : "errNetwork", { cvr }) });
+        box.createDiv({ cls: "delemin-card-note", text: this.errorText(e, cvr) });
         return;
       }
       box.empty();
@@ -213,7 +284,7 @@ class CompanySearch extends SuggestModal<SearchHit> {
     if (q.length < 2) { this.emptyStateText = this.plugin.t("searchHint", { n: CREDITS.search }); return []; }
     if (q === this.last) return this.hits;
     const cvr = validCvr(q);
-    if (cvr) return [{ cvr, name: `CVR ${cvr}` }];
+    if (cvr) return [{ cvr, name: `CVR ${cvr}`, direct: true }];
     return new Promise(resolve => {
       if (this.timer) window.clearTimeout(this.timer);
       this.timer = window.setTimeout(() => void (async () => {
@@ -267,10 +338,7 @@ class DeleminSettings extends PluginSettingTab {
     const usage = new Setting(el).setName(p.t("setUsage")).setDesc(p.t("setUsageDesc"));
     usage.addButton(b => b.setButtonText(p.t("setUsageBtn")).onClick(async () => {
       try {
-        const r = await p.api<Record<string, unknown>>("get_usage");
-        const pick = (o: Record<string, unknown>, keys: string[]) => keys.filter(k => o[k] !== undefined && o[k] !== null && typeof o[k] !== "object").map(k => `${k}: ${String(o[k])}`);
-        const lines = pick(r.data, ["plan", "tier", "credits_left", "credits_remaining", "credits_used", "balance", "calls_this_month", "monthly_limit", "remaining"]);
-        usage.setDesc(lines.length ? lines.join(" · ") : JSON.stringify(r.data).slice(0, 300));
+        usage.setDesc(usageLine(p.lang(), (await p.api<Usage>("get_usage")).data));
       } catch (e) { p.fail(e); }
     }));
     const lookups = 1 + (s.people ? 1 : 0) + (s.strength ? 1 : 0);

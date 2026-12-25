@@ -24,8 +24,8 @@ export type Company = {
 export type Role = { name: string; /** "person", "company" or "other" (other values may come later). */ kind: string; id?: string; role: string; title?: string | null; ownership_low?: number | null; ownership_high?: number | null };
 export type People = { current?: Role[] };
 /** get_credit_score – only these fields are read. */
-export type Strength = { status?: string; grade?: string | null; strength_score?: number | null; basis_period_end?: string | null };
-export type SearchHit = { cvr: string; name: string; status?: string | null; active?: boolean; gross_profit?: number | null; equity?: number | null; latest_period_end?: string | null };
+export type Strength = { /** a free key: 200 with nothing but this and a message */ locked?: boolean; status?: string; grade?: string | null; strength_score?: number | null; basis_period_end?: string | null };
+export type SearchHit = { cvr: string; name: string; /** a CVR number typed in the search field – no search was made */ direct?: boolean; status?: string | null; active?: boolean; gross_profit?: number | null; equity?: number | null; latest_period_end?: string | null };
 
 /** Property keys – machine names without æøå, the same as the export vault's (portal src/lib/obsidian.ts PROPS). */
 export const KEYS: Record<Lang, Record<"cvr" | "name" | "form" | "status" | "industry" | "industryCode" | "municipality" | "founded" | "listed" | "year" | "scope" | "revenue" | "gross" | "ebit" | "net" | "equity" | "assets" | "employees" | "grade" | "score" | "owners" | "privateOwners" | "currency" | "url" | "fetched" | "source", string>> = {
@@ -40,9 +40,16 @@ export const validCvr = (v: unknown): string | null => {
   return /^[1-9]\d{7}$/.test(s) ? s : null;
 };
 export const companyUrl = (cvr: string, lang: Lang) => `${SITE}${lang === "en" ? "/en" : ""}/selskab/${cvr}`;
-/** Obsidian file names cannot hold / \ : * ? " < > | # ^ [ ] – »LEGO A/S« → »LEGO A-S« (as the export vault names them). */
-export const noteName = (name: string): string => name.replace(/[\\/:*?"<>|#^[\]]/g, "-").replace(/\s+/g, " ").trim() || "Uden navn";
-export const wikilink = (name: string): string => { const f = noteName(name); return f === name ? `[[${f}]]` : `[[${f}|${name}]]`; };
+/** Obsidian file names cannot hold / \ : * ? " < > | # ^ [ ] – »LEGO A/S« → »LEGO A-S« (as the export vault names them). The name
+ *  also stands in links, so nothing in it may start code (`) or a comment (%%). */
+export const noteName = (name: string): string => name.replace(/[\\/:*?"<>|#^[\]`]|%%/g, "-").replace(/\s+/g, " ").trim() || "Uden navn";
+/** A name as plain text in a note. A name is somebody else's text, so nothing in it may act as Markdown: no link or picture from
+ *  outside, no HTML, code, formula, comment or tag. An ordinary name (»N. FOSS & CO. A/S«) comes out unchanged. */
+export const plain = (name: string): string => name.replace(/\s+/g, " ").trim().replace(/[\\`*_[\]<$%#]/g, "\\$&");
+/** [[file|name]] – inside a link a backslash does not escape, so a name with a character that could end the link, or start code, HTML
+ *  or a comment in it, is shown as its file name instead. */
+export const wikilink = (name: string, f = noteName(name)): string =>
+  f === name || /[[\]|<>`]|%%/.test(name) ? `[[${f}]]` : `[[${f}|${name}]]`;
 
 const mio = (v: number | null | undefined): number | null => (typeof v === "number" && Number.isFinite(v) ? Math.round(v / 1e5) / 10 : null);
 const fmt = (lang: Lang, v: number | null, digits = 1) =>
@@ -164,8 +171,8 @@ export function block(x: NoteInput): string {
   }
   if (x.people) {
     const cur = x.people.current ?? [];
-    const names = (role: string) => cur.filter(r => r.role === role).map(r => (r.title && role === "bestyrelse" && /^(NÆST)?FORMAND$/i.test(r.title) ? `${r.name} (${tr(lang, /^NÆST/i.test(r.title) ? "noteViceChair" : "noteChair")})` : r.name));
-    const exec = names("direktion"), board = names("bestyrelse"), auditor = cur.filter(r => r.role === "revisor").map(r => r.name);
+    const names = (role: string) => cur.filter(r => r.role === role).map(r => (r.title && role === "bestyrelse" && /^(NÆST)?FORMAND$/i.test(r.title) ? `${plain(r.name)} (${tr(lang, /^NÆST/i.test(r.title) ? "noteViceChair" : "noteChair")})` : plain(r.name)));
+    const exec = names("direktion"), board = names("bestyrelse"), auditor = cur.filter(r => r.role === "revisor").map(r => plain(r.name));
     if (exec.length || board.length || auditor.length) {
       L.push("", `## ${tr(lang, "noteManagement")}`, "");
       if (exec.length) L.push(`- **${tr(lang, "noteExecutive")}:** ${exec.join(", ")}`);
@@ -179,19 +186,20 @@ export function block(x: NoteInput): string {
     if (o.persons) L.push(`- ${tr(lang, o.persons === 1 ? "notePrivateOwners" : "notePrivateOwnersN", { n: o.persons })}`);
     if (o.other) L.push(`- ${tr(lang, o.other === 1 ? "noteOtherOwners" : "noteOtherOwnersN", { n: o.other })}`);
   }
-  L.push("", `[${tr(lang, "noteOpen")}](${companyUrl(c.cvr, lang)})`, "", `*${tr(lang, "noteSource", { name: c.name, cvr: c.cvr, date: dateLabel(lang, x.today) })}*`, BLOCK_END);
+  L.push("", `[${tr(lang, "noteOpen")}](${companyUrl(c.cvr, lang)})`, "", `*${tr(lang, "noteSource", { name: plain(c.name), cvr: c.cvr, date: dateLabel(lang, x.today) })}*`, BLOCK_END);
   return L.join("\n");
 }
 
-/** YAML for the frontmatter – strings quoted (CVR numbers stay text, links in properties must be quoted). */
+/** YAML for the frontmatter – strings quoted (CVR numbers stay text, links in properties must be quoted). »<« is written \u003c, the
+ *  same value to a reader of YAML, so no name can hold a template command (<% … %>) that a template plugin runs in a new note. */
 export function yaml(fm: Record<string, unknown>): string {
-  const v = (x: unknown): string => (typeof x === "number" || typeof x === "boolean" ? String(x) : JSON.stringify(String(x)));
+  const v = (x: unknown): string => (typeof x === "number" || typeof x === "boolean" ? String(x) : JSON.stringify(String(x)).replace(/</g, "\\u003c"));
   return Object.entries(fm).map(([k, x]) => (Array.isArray(x) ? `${k}: [${x.map(v).join(", ")}]` : `${k}: ${v(x)}`)).join("\n");
 }
 
 /** A whole new note: frontmatter, title, the managed block and room for the reader's own notes below it. */
 export function newNote(x: NoteInput): string {
-  return `---\n${yaml(properties(x))}\n---\n\n# ${x.company.name}\n\n${block(x)}\n\n`;
+  return `---\n${yaml(properties(x))}\n---\n\n# ${plain(x.company.name)}\n\n${block(x)}\n\n`;
 }
 
 /** Insert the managed block into an existing note at the cursor (a character offset). When the cursor is missing, inside the
@@ -209,13 +217,14 @@ export function insertBlock(text: string, next: string, offset: number | null): 
   return `${before}${before.endsWith("\n") || !before ? "" : "\n"}\n${next}\n${after.startsWith("\n") ? "" : "\n"}${after}`;
 }
 
-/** Replace the managed block in a note's text; without markers the block is added after the frontmatter (or at the top). */
+/** Replace the managed block in a note's text; without markers the block is added after the frontmatter (or at the top). The markers
+ *  are looked for below the frontmatter only – a property holds the company's name, which is somebody else's text. */
 export function replaceBlock(text: string, next: string): string {
-  const start = text.indexOf(BLOCK_START);
+  const fm = /^---\n[\s\S]*?\n---\n?/.exec(text);
+  const start = text.indexOf(BLOCK_START, fm ? fm[0].length : 0);
   let end = text.indexOf(BLOCK_END, start + 1), endLen = BLOCK_END.length;
   if (end < 0) { end = text.indexOf(BLOCK_END_ALT, start + 1); endLen = BLOCK_END_ALT.length; }
   if (start >= 0 && end > start) return text.slice(0, start) + next + text.slice(end + endLen);
-  const fm = /^---\n[\s\S]*?\n---\n?/.exec(text);
   return fm ? `${fm[0]}\n${next}\n${text.slice(fm[0].length)}` : `${next}\n\n${text}`;
 }
 
@@ -231,9 +240,18 @@ export function mergeProperties(fm: Record<string, unknown>, fresh: Record<strin
   }
 }
 
+/** get_usage – only these fields are read. */
+export type Usage = { tier?: string; used?: number; monthly_limit?: number | null; credits?: { available?: number; used_this_month?: number } | null };
+/** The settings' usage line: credits on Pro and Team, calls on a free key. */
+export function usageLine(lang: Lang, u: Usage): string {
+  const n = (v: number | null | undefined) => fmt(lang, v ?? 0, 0);
+  if (!u.tier || u.tier === "free") return tr(lang, "usageCalls", { used: n(u.used), limit: n(u.monthly_limit) });
+  return tr(lang, "usageCredits", { plan: u.tier.charAt(0).toUpperCase() + u.tier.slice(1), left: n(u.credits?.available), used: n(u.credits?.used_this_month) });
+}
+
 /** ```delemin cvr=12345678``` (also »cvr: 12345678« or a bare number on the first line). */
 export function parseCardSource(src: string): string | null {
-  const m = /cvr\s*[=:]\s*"?([0-9 ]{8,11})"?/i.exec(src) ?? /^\s*([0-9]{8})\s*$/m.exec(src);
+  const m = /cvr\s*[=:]\s*"?(?:DK)?\s*([0-9 ]{8,11})"?/i.exec(src) ?? /^\s*([0-9]{8})\s*$/m.exec(src);
   return m ? validCvr(m[1]) : null;
 }
 

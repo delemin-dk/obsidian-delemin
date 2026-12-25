@@ -16,10 +16,10 @@ export type Result<T> = { data: T; credits: number; free: boolean };
 export type Auth = { kind: "key"; key: string } | { kind: "oauth"; token: () => Promise<string> };
 
 export class ApiError extends Error {
-  constructor(public code: "auth" | "credits" | "rate" | "not_found" | "plan" | "network" | "other", message: string) { super(message); }
+  constructor(public code: "auth" | "credits" | "rate" | "not_found" | "plan" | "network" | "server" | "other", message: string) { super(message); }
 }
 
-const VERSION = "1.0.3";
+const VERSION = "1.0.4";
 /** A string or a number as text; anything else as "". */
 const text = (v: unknown) => (typeof v === "string" ? v : typeof v === "number" ? String(v) : "");
 const UA = `delemin-obsidian/${VERSION}`;
@@ -43,6 +43,7 @@ function classify(status: number, body: unknown): ApiError {
   if (status === 429) return new ApiError("rate", msg);
   if (status === 404) return new ApiError("not_found", msg);
   if (status === 403) return new ApiError("plan", msg);
+  if (status >= 500) return new ApiError("server", msg);
   return new ApiError("other", msg);
 }
 
